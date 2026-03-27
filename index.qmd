@@ -1,0 +1,207 @@
+---
+title: "Hospital Financial Structure: An Interactive PCA Exploration"
+subtitle: "6,100 U.S. Hospitals — American Hospital Association Survey Data"
+author: "Jared Black"
+format:
+  html:
+    page-layout: full
+    toc: false
+    theme: cosmo
+    self-contained: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
+library(readxl)
+library(dplyr)
+library(plotly)
+```
+
+```{r load-data}
+# Load AHA survey data
+df <- read_excel("/Users/jaredblack/PhD/Data/HospFinTypev2.xlsx")
+
+# Create year variable
+df$year <- format(as.Date(df$`Fiscal Year`, format = "%Y-%m-%d"), "%Y")
+
+# Select financial variables for PCA
+vars <- c("oexptot", "cashonhand", "inven", "revtot", "totasset",
+          "totcurliab", "totliab", "totliabandfund", "totcurasst", "genfndbal")
+
+# Use 2008 (fewest NAs, pre-breach year)
+df_2008 <- df %>% filter(year == "2008")
+
+# Categorize hospital ownership on the 2008 subset
+df_2008$Ownership <- case_when(
+  df_2008$`Hospital Ownership` %in% c(
+    "Government - Hospital District or Authority", "Government - Local",
+    "Government - State", "Government - Federal",
+    "Department of Defense", "Tribal") ~ "Government",
+  df_2008$`Hospital Ownership` %in% c("Proprietary", "Physician") ~ "For-Profit",
+  df_2008$`Hospital Ownership` %in% c(
+    "Voluntary non-profit - Private", "Voluntary non-profit - Church",
+    "Voluntary non-profit - Other") ~ "Non-Profit",
+  is.na(df_2008$`Hospital Ownership`) ~ NA_character_,
+  TRUE ~ "Other"
+)
+
+# Keep complete cases for PCA variables AND ownership
+df_complete <- df_2008 %>%
+  select(all_of(vars), Ownership) %>%
+  na.omit()
+
+df_pca <- df_complete %>% select(all_of(vars))
+ownership_2008 <- df_complete$Ownership
+
+# Run PCA
+pca_result <- prcomp(df_pca, scale. = TRUE)
+scores <- as.data.frame(pca_result$x)
+scores$Ownership <- ownership_2008
+
+# Variance explained
+pve <- (pca_result$sdev^2) / sum(pca_result$sdev^2)
+```
+
+::: {.callout-note appearance="minimal"}
+**Interact with this visualization:** Click and drag to rotate. Scroll to zoom. Pinch on mobile. Hover over points for details.
+:::
+
+## 3D Principal Component Space {.tabset}
+
+The first three principal components capture **`r round(sum(pve[1:3])*100, 1)`%** of total variance across `r nrow(scores)` hospitals.
+
+::: {.panel-tabset}
+
+### By Ownership Type
+
+```{r 3d-ownership, fig.height=7}
+colors <- c("Government" = "#2563eb", "For-Profit" = "#dc2626",
+            "Non-Profit" = "#059669", "Other" = "#9ca3af")
+
+plot_ly(scores, x = ~PC1, y = ~PC2, z = ~PC3,
+        color = ~Ownership, colors = colors,
+        type = "scatter3d", mode = "markers",
+        marker = list(size = 3, opacity = 0.6),
+        hoverinfo = "text",
+        text = ~paste("Ownership:", Ownership,
+                      "<br>PC1:", round(PC1, 2),
+                      "<br>PC2:", round(PC2, 2),
+                      "<br>PC3:", round(PC3, 2))) %>%
+  layout(
+    scene = list(
+      xaxis = list(title = paste0("PC1 (", round(pve[1]*100,1), "%)")),
+      yaxis = list(title = paste0("PC2 (", round(pve[2]*100,1), "%)")),
+      zaxis = list(title = paste0("PC3 (", round(pve[3]*100,1), "%)"))
+    ),
+    legend = list(x = 0.02, y = 0.98),
+    margin = list(l = 0, r = 0, t = 30, b = 0)
+  )
+```
+
+### Loadings (Variable Contributions)
+
+```{r loadings-plot, fig.height=6}
+loadings_df <- as.data.frame(pca_result$rotation[, 1:3])
+loadings_df$Variable <- rownames(loadings_df)
+
+# Nicer labels
+labels <- c(
+  oexptot = "Operating Expenses",
+  cashonhand = "Cash on Hand",
+  inven = "Inventory",
+  revtot = "Total Revenue",
+  totasset = "Total Assets",
+  totcurliab = "Current Liabilities",
+  totliab = "Total Liabilities",
+  totliabandfund = "Liability Fund",
+  totcurasst = "Current Assets",
+  genfndbal = "General Fund Balance"
+)
+loadings_df$Label <- labels[loadings_df$Variable]
+
+# 3D arrows showing variable loadings
+scale_factor <- 4
+
+plot_ly() %>%
+  add_markers(data = scores, x = ~PC1, y = ~PC2, z = ~PC3,
+              marker = list(size = 2, opacity = 0.15, color = "#94a3b8"),
+              showlegend = FALSE, hoverinfo = "none") %>%
+  add_trace(type = "scatter3d", mode = "lines+text",
+            x = c(rbind(rep(0, nrow(loadings_df)), loadings_df$PC1 * scale_factor, NA)),
+            y = c(rbind(rep(0, nrow(loadings_df)), loadings_df$PC2 * scale_factor, NA)),
+            z = c(rbind(rep(0, nrow(loadings_df)), loadings_df$PC3 * scale_factor, NA)),
+            line = list(color = "#dc2626", width = 4),
+            showlegend = FALSE, hoverinfo = "none") %>%
+  add_text(data = loadings_df,
+           x = ~PC1 * scale_factor * 1.15,
+           y = ~PC2 * scale_factor * 1.15,
+           z = ~PC3 * scale_factor * 1.15,
+           text = ~Label,
+           textfont = list(size = 11, color = "#1e293b"),
+           showlegend = FALSE, hoverinfo = "text",
+           hovertext = ~paste(Label,
+                              "<br>PC1:", round(PC1, 3),
+                              "<br>PC2:", round(PC2, 3),
+                              "<br>PC3:", round(PC3, 3))) %>%
+  layout(
+    scene = list(
+      xaxis = list(title = paste0("PC1 (", round(pve[1]*100,1), "%)")),
+      yaxis = list(title = paste0("PC2 (", round(pve[2]*100,1), "%)")),
+      zaxis = list(title = paste0("PC3 (", round(pve[3]*100,1), "%)"))
+    ),
+    margin = list(l = 0, r = 0, t = 30, b = 0)
+  )
+```
+
+### Variance Explained
+
+```{r variance-plot, fig.height=4}
+pve_df <- data.frame(
+  PC = paste0("PC", 1:length(pve)),
+  PVE = round(pve * 100, 1),
+  Cumulative = round(cumsum(pve) * 100, 1)
+)
+
+plot_ly(pve_df, x = ~PC, y = ~PVE, type = "bar",
+        marker = list(color = "#059669"),
+        name = "Individual",
+        hoverinfo = "text",
+        text = ~paste0(PVE, "%")) %>%
+  add_trace(y = ~Cumulative, type = "scatter", mode = "lines+markers",
+            line = list(color = "#2563eb", width = 2),
+            marker = list(color = "#2563eb", size = 6),
+            name = "Cumulative",
+            hoverinfo = "text",
+            text = ~paste0(Cumulative, "%")) %>%
+  layout(
+    xaxis = list(title = "Principal Component", categoryorder = "array",
+                 categoryarray = paste0("PC", 1:length(pve))),
+    yaxis = list(title = "Variance Explained (%)", range = c(0, 105)),
+    legend = list(x = 0.7, y = 0.5),
+    margin = list(t = 30)
+  )
+```
+
+:::
+
+## About This Visualization
+
+This interactive exploration uses **Principal Component Analysis** to reduce 10 financial variables from `r nrow(scores)` U.S. hospitals (2008 AHA survey) into three dimensions. Each point is a hospital. Colors indicate ownership type.
+
+**What you're seeing:**
+
+- **PC1** captures overall financial scale — total assets, liabilities, revenue, and expenses all load heavily here
+- **PC2** contrasts revenue and inventory against liabilities — a liquidity/efficiency dimension
+- **PC3** highlights cash-on-hand versus current liabilities — short-term financial robustness
+
+**Data:** American Hospital Association Annual Survey (2008). Financial variables selected for relevance to hospital performance under the HITECH Act's breach reporting requirements.
+
+::: {.callout-tip appearance="minimal"}
+**On mobile?** Use one finger to rotate, pinch to zoom, and tap points for details.
+:::
+
+---
+
+<p style="font-size: 0.75em; color: #9ca3af; text-align: center;">
+Created by Jared Black | Data: AHA Annual Survey | Built with R, plotly, and Quarto
+</p>
